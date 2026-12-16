@@ -1,0 +1,9 @@
+numpy
+opencv-python-headless
+Pillow
+scikit-learn>=1.3
+joblib
+threadpoolctl
+torch
+torchvision
+matplotlib
