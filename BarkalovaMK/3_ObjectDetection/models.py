@@ -62,10 +62,10 @@ def model_weights(root, name):
 
 @dataclass
 class Detection: #хран одно обнаруж-е
-    box: tuple
-    score: float
+    box: tuple #коорд рамки
+    score: float #увер-сть модели
 
-#действия, общие для всех трёх моделей
+#действия, общие для всех 3 моделей
 class ModelWrapper(ABC):
     def __init__(self, path, classes, confidence, nms):
         self.net = cv2.dnn.readNetFromONNX(np.fromfile(path, dtype=np.uint8)) #загруж модель
@@ -85,7 +85,7 @@ class ModelWrapper(ABC):
     def decode(self, output):
         """Вернуть центры и размеры рамок и оценки классов."""
 
-    def process_output(self, output): #декод выхода
+    def process_output(self, output): #вызыв-т декод выхода
         xywh, classes = self.decode(output)
         scores = classes[:, self.car]
         keep = (scores > self.confidence) & (classes.argmax(axis=1) == self.car)

@@ -12,12 +12,12 @@ def load_ground_truth(path):
             frame, label, left, top, right, bottom = line.split()
             frame = int(frame)
             x1, y1, x2, y2 = map(int, (left, top, right, bottom))
-            if frame < 0 or x2 < x1 or y2 < y1:
+            if frame < 0 or x2 <= x1 or y2 <= y1:
                 raise ValueError
         except ValueError as exc:
             raise ValueError(f"Некорректная разметка, строка {line_no}") from exc
         if label.upper() == "CAR":
-            truth[frame].append((x1, y1, x2 + 1, y2 + 1))
+            truth[frame].append((x1, y1, x2, y2))
     return truth
 
 
