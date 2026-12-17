@@ -208,16 +208,8 @@ python main.py test --model artifacts\efficientnet_b0_svm.joblib --device cuda -
 
 ### Предсказание для одной фотографии
 
-Нижегородский кремль
-```
-python main.py predict --model artifacts\model_accuracy80.joblib --device cpu --image "data\Dataset\test\ExtDataset\01_NizhnyNovgorodKremlin\10481_0.jpg" --output outputs\nn_kremlin_1.png --show
-python main.py predict --model artifacts\model_accuracy80.joblib --device cpu --image "data\Dataset\test\ExtDataset\01_NizhnyNovgorodKremlin\11038_foto_2_02.jpg" --output outputs\nn_kremlin_2.png --show
-```
-
-Московский кремль
-```
-python main.py predict --model artifacts\model_accuracy80.joblib --device cpu --image "data\Dataset\test\ExtDataset\14_MoscowKremlin\20190830.jpg" --output outputs\moscow_kremlin_1.png --show
-python main.py predict --model artifacts\model_accuracy80.joblib --device cpu --image "data\Dataset\test\ExtDataset\14_MoscowKremlin\20190920-212722-largejpg.jpg" --output outputs\moscow_kremlin_2.png --show
+```bat
+python main.py predict --model artifacts\efficientnet_b0_svm.joblib --device cuda --image "data\Dataset\test\ExtDataset\00_Other\006666_800x531.jpg" --output outputs\prediction.png --histogram-output outputs\histogram.png
 ```
 
 ### Другие экстракторы
