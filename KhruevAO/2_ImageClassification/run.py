@@ -27,6 +27,9 @@ def cli_argument_parser():
             sub.add_argument("--limit-per-class", type=int, default=0, help="0 uses the complete split")
         if mode == "train":
             sub.add_argument("--method", choices=METHODS, required=True)
+            sub.add_argument(
+                "--layer", help="Torchvision node for a CNN, or a DINOv2 block such as blocks.8"
+            )
             sub.add_argument("--clusters", type=int, default=128)
             sub.add_argument("--seed", type=int, default=42)
         elif mode == "test":
@@ -38,6 +41,9 @@ def cli_argument_parser():
     args = parser.parse_args()
     if args.batch_size < 1 or getattr(args, "clusters", 2) < 2 or getattr(args, "limit_per_class", 0) < 0:
         parser.error("Require batch size >= 1, clusters >= 2 and limit per class >= 0.")
+    if args.mode == "train" and args.layer is not None:
+        if args.method in ("sift", "orb"):
+            parser.error("--layer requires a neural feature extractor.")
     return args
 
 
@@ -61,9 +67,11 @@ def visualize_with_histogram(image, label, histogram, path):
     plt.close(figure)
 
 
-def make_extractor(method, args):
-    extractor = FeatureExtractor.create(method, args.device, args.batch_size)
+def make_extractor(method, args, layer=None):
+    extractor = FeatureExtractor.create(method, args.device, args.batch_size, layer=layer)
     logging.info("Method: %s, device: %s", method, getattr(extractor, "device", "cpu"))
+    if layer is not None:
+        logging.info("Feature layer: %s", layer)
     return extractor
 
 
@@ -71,8 +79,8 @@ def run_train(args):
     paths, labels = zip(*ArchitectureDataLoader(args.data).load("trainval", args.limit_per_class))
     if len(set(labels)) < 2:
         raise ValueError("Training requires at least two classes.")
-    extractor = make_extractor(args.method, args)
-    model = BagOfWords(args.method, args.clusters, args.seed)
+    extractor = make_extractor(args.method, args, args.layer)
+    model = BagOfWords(args.method, args.clusters, args.seed, layer=args.layer)
     model.fit(extractor, paths, labels)
     model.save_model(args.model)
     logging.info("Saved %s", args.model)
@@ -84,10 +92,12 @@ def run_test(args):
     unknown = set(labels) - set(model.classifier.classes_)
     if unknown:
         raise ValueError(f"Test contains classes absent from training: {sorted(unknown)}")
-    predicted, _ = model.predict(make_extractor(model.method, args), paths)
+    predicted, _ = model.predict(make_extractor(model.method, args, model.layer), paths)
     report = {"method": model.method, "images": len(labels), "classes": len(set(labels)),
               "accuracy": accuracy_score(labels, predicted),
               "macro_f1": f1_score(labels, predicted, average="macro", zero_division=0)}
+    if model.layer is not None:
+        report["layer"] = model.layer
     result = json.dumps(report, ensure_ascii=False, indent=2)
     print(result)
     if args.report:
@@ -103,7 +113,7 @@ def run_test(args):
 
 def run_predict(args):
     model = BagOfWords.load_model(args.model)
-    predicted, histograms = model.predict(make_extractor(model.method, args), [args.image])
+    predicted, histograms = model.predict(make_extractor(model.method, args, model.layer), [args.image])
     print(predicted[0])
     if args.histogram:
         visualize_with_histogram(read_image(args.image), predicted[0], histograms[0], args.histogram)

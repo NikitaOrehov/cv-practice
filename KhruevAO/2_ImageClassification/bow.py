@@ -11,10 +11,11 @@ from sklearn.svm import LinearSVC
 
 
 class BagOfWords:
-    def __init__(self, method, clusters=128, seed=42):
+    def __init__(self, method, clusters=128, seed=42, layer=None):
         self.method = method
         self.clusters = clusters
         self.seed = seed
+        self.layer = layer
 
     def histogram(self, descriptors):
         counts = np.zeros(self.clusters, dtype=np.float32)
@@ -63,13 +64,14 @@ class BagOfWords:
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_name(path.name + ".tmp")
         joblib.dump({"method": self.method, "clusters": self.clusters, "seed": self.seed,
-                     "vocabulary": self.vocabulary, "classifier": self.classifier}, temporary)
+                     "vocabulary": self.vocabulary, "classifier": self.classifier,
+                     "layer": self.layer}, temporary)
         temporary.replace(path)
 
     @classmethod
     def load_model(cls, path):
         state = joblib.load(path)
-        model = cls(state["method"], state["clusters"], state["seed"])
+        model = cls(state["method"], state["clusters"], state["seed"], layer=state.get("layer"))
         model.vocabulary = state["vocabulary"]
         model.classifier = state["classifier"]
         return model

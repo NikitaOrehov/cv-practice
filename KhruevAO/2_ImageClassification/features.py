@@ -7,18 +7,21 @@ import cv2
 import numpy as np
 
 from data import read_image
+from download_dinov2_weights import DINOV2_CHECKPOINT
 
 METHODS = ("sift", "orb", "resnet18", "mobilenet_v3_small", "dinov2_vits14")
 
 
 class FeatureExtractor(ABC):
     @staticmethod
-    def create(method, device="auto", batch_size=32):
+    def create(method, device="auto", batch_size=32, layer=None):
+        if layer is not None and method in ("sift", "orb"):
+            raise ValueError("--layer requires a neural feature extractor.")
         if method in ("sift", "orb"):
             return ClassicalExtractor(method)
         if method == "dinov2_vits14":
-            return DinoExtractor(device, batch_size)
-        return CnnExtractorBase(method, device, batch_size)
+            return DinoExtractor(device, batch_size, layer)
+        return CnnExtractorBase(method, device, batch_size, layer)
 
     @abstractmethod
     def detect_and_compute(self, paths):
@@ -82,28 +85,43 @@ class TorchExtractor(FeatureExtractor):
 
 
 class CnnExtractorBase(TorchExtractor):
-    def __init__(self, method, device, batch_size):
+    def __init__(self, method, device, batch_size, layer=None):
         from torchvision import models
+        from torchvision.models.feature_extraction import create_feature_extractor
 
         super().__init__(device, batch_size)
         if method == "resnet18":
             weights = models.ResNet18_Weights.IMAGENET1K_V1
             model = models.resnet18(weights=weights)
-            self.features = self.torch.nn.Sequential(*list(model.children())[:-2])
+            default_layer = "layer4"
         elif method == "mobilenet_v3_small":
             weights = models.MobileNet_V3_Small_Weights.IMAGENET1K_V1
-            self.features = models.mobilenet_v3_small(weights=weights).features
+            model = models.mobilenet_v3_small(weights=weights)
+            default_layer = "features"
         else:
             raise ValueError(f"Unknown feature method: {method}")
+        self.layer = default_layer if layer is None else layer
         self.preprocess = weights.transforms()
-        self.features.to(self.device).eval()
+        try:
+            self.features = create_feature_extractor(
+                model.eval(), return_nodes={self.layer: "features"}
+            ).to(self.device).eval()
+        except ValueError as error:
+            raise ValueError(f"Cannot select layer {self.layer!r} in {method}: {error}") from error
 
     def encode(self, tensor):
-        return self.features(tensor).flatten(2).transpose(1, 2)
+        activation = self.features(tensor)["features"]
+        if self.torch.is_tensor(activation) and activation.shape[:1] == tensor.shape[:1]:
+            if activation.ndim == 4:
+                return activation.flatten(2).transpose(1, 2)
+            if activation.ndim == 2:
+                return activation.unsqueeze(1)
+        shape = getattr(activation, "shape", type(activation).__name__)
+        raise ValueError(f"Layer {self.layer!r} returned {shape}. Expected [B, C, H, W] or [B, C].")
 
 
 class DinoExtractor(TorchExtractor):
-    def __init__(self, device, batch_size):
+    def __init__(self, device, batch_size, layer=None):
         from torchvision import transforms
 
         super().__init__(device, batch_size)
@@ -113,9 +131,24 @@ class DinoExtractor(TorchExtractor):
             transforms.ToTensor(),
             transforms.Normalize(mean=(0.485, 0.456, 0.406), std=(0.229, 0.224, 0.225)),
         ])
-        self.model = self.torch.hub.load(
-            "facebookresearch/dinov2", "dinov2_vits14", trust_repo=True
-        ).to(self.device).eval()
+        use_local_checkpoint = DINOV2_CHECKPOINT.is_file()
+        model = self.torch.hub.load(
+            "facebookresearch/dinov2", "dinov2_vits14",
+            trust_repo=True, pretrained=not use_local_checkpoint,
+        )
+        self.block_index = None
+        if layer is not None:
+            prefix, _, index = layer.partition(".")
+            if prefix != "blocks" or not index.isdecimal() or int(index) >= model.n_blocks:
+                raise ValueError(f"DINOv2 layer must be blocks.0 through blocks.{model.n_blocks - 1}.")
+            self.block_index = int(index)
+        if use_local_checkpoint:
+            state_dict = self.torch.load(DINOV2_CHECKPOINT, map_location="cpu", weights_only=True)
+            model.load_state_dict(state_dict)
+        self.model = model.to(self.device).eval()
 
     def encode(self, tensor):
-        return self.model.forward_features(tensor)["x_norm_patchtokens"]
+        if self.block_index is None:
+            return self.model.forward_features(tensor)["x_norm_patchtokens"]
+        (patch_tokens,) = self.model.get_intermediate_layers(tensor, n=[self.block_index])
+        return patch_tokens
