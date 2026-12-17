@@ -23,6 +23,10 @@ def cli_argument_parser() -> argparse.Namespace:
     train.add_argument("--dataset", type=Path, required=True)
     train.add_argument("--model", type=Path, required=True)
     train.add_argument("--extractor", choices=EXTRACTORS, default="sift")
+    train.add_argument(
+        "--layer", help="ResNet-18: layer1 to layer4 (default layer4). "
+                        "MobileNetV3 Small: features.0 to features.12 (default features)."
+    )
     train.add_argument("--classifier", choices=CLASSIFIERS, default="svm")
 
     test = modes.add_parser("test", help="Measure accuracy on the test split")
@@ -37,10 +41,10 @@ def cli_argument_parser() -> argparse.Namespace:
 
 
 def run_train(args: argparse.Namespace) -> None:
+    extractor = FeatureExtractor.create(args.extractor, args.layer)
     samples = LandmarkDataLoader(args.dataset).load("trainval")
     logging.info("Found %d training images", len(samples))
-    extractor = FeatureExtractor.create(args.extractor)
-    model = BagOfWords(args.extractor, args.classifier)
+    model = BagOfWords(args.extractor, args.classifier, extractor.layer)
     descriptor_sets = []
     labels = []
     for image, label in decoded_samples(samples):
@@ -56,7 +60,7 @@ def run_test(args: argparse.Namespace) -> None:
     model = BagOfWords.load_model(args.model)
     samples = LandmarkDataLoader(args.dataset).load("test")
     logging.info("Found %d test images", len(samples))
-    extractor = FeatureExtractor.create(model.method)
+    extractor = FeatureExtractor.create(model.method, model.layer)
     histograms = []
     labels = []
     for image, label in decoded_samples(samples):
@@ -80,7 +84,7 @@ def run_predict(args: argparse.Namespace) -> None:
         for source in (args.image, args.model):
             if HISTOGRAM_PATH.samefile(source):
                 raise ValueError(f"Histogram output would overwrite {source}")
-    extractor = FeatureExtractor.create(model.method)
+    extractor = FeatureExtractor.create(model.method, model.layer)
     descriptors = extractor.detect_and_compute(image)
     histogram = model.histogram(descriptors)
     label = model.predict(histogram.reshape(1, -1))[0]

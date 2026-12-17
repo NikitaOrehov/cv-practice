@@ -17,8 +17,12 @@ SEED = 42
 
 
 class BagOfWords:
-    def __init__(self, method: str, classifier: str):
+    # Older models use the default layer of their extractor.
+    layer: str | None = None
+
+    def __init__(self, method: str, classifier: str, layer: str | None = None):
         self.method = method
+        self.layer = layer
         self.words = 256
         self.vocabulary = MiniBatchKMeans(
             n_clusters=self.words, batch_size=2048, n_init=3, random_state=SEED
