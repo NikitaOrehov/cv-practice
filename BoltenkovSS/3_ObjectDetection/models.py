@@ -1,6 +1,11 @@
+import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from hashlib import sha256
+from http.client import HTTPException
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.request import urlopen
 
 import cv2
 import numpy as np
@@ -23,6 +28,8 @@ class ModelWrapper(ABC):
     centered = True
     pixel_scale = 1 / 255
     weights_name: str
+    weights_url: str
+    weights_sha256: str
 
     def __init__(self, weights: Path, classnames: list[str], confidence: float, nms_iou: float):
         if "car" not in classnames:
@@ -35,6 +42,30 @@ class ModelWrapper(ABC):
         self.class_count = len(classnames)
         self.confidence = confidence
         self.nms_iou = nms_iou
+
+    @classmethod
+    def default_weights(cls, directory: Path) -> Path:
+        path = directory / cls.weights_name
+        if path.exists():
+            return path
+
+        directory.mkdir(parents=True, exist_ok=True)
+        logging.info("Downloading %s to %s", cls.weights_name, directory)
+        with TemporaryDirectory(dir=directory) as temp:
+            download = Path(temp) / cls.weights_name
+            digest = sha256()
+            try:
+                with urlopen(cls.weights_url, timeout=30) as response, download.open("wb") as file:
+                    while chunk := response.read(1024 * 1024):
+                        file.write(chunk)
+                        digest.update(chunk)
+            except (OSError, HTTPException) as error:
+                raise OSError(f"Cannot download {cls.weights_name}: {error}") from error
+
+            if digest.hexdigest() != cls.weights_sha256:
+                raise ValueError(f"SHA-256 mismatch for {cls.weights_name}")
+            download.replace(path)
+        return path
 
     def set_input(self, image: np.ndarray) -> None:
         blob, self.padding, self.resize_scale = Image(image).letterbox(
@@ -84,6 +115,8 @@ class ModelWrapper(ABC):
 
 class YOLOv5(ModelWrapper):
     weights_name = "yolov5n.onnx"
+    weights_url = "https://github.com/ultralytics/yolov5/releases/download/v7.0/yolov5n.onnx"
+    weights_sha256 = "04f0e55c26f58d17145b36045780fe1250d5bd2187543e11568e5141d05b3262"
 
     def decode(self, output: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         rows = self.output_rows(output, 5 + self.class_count)
@@ -94,6 +127,8 @@ class YOLOv5(ModelWrapper):
 class YOLOv8(ModelWrapper):
     input_size = (640, 480)
     weights_name = "yolov8n.onnx"
+    weights_url = "https://huggingface.co/unileon-robotics/YOLO8-ONNX/resolve/main/yolov8n.onnx"
+    weights_sha256 = "fa2c856b0effedce4f49fffd121f438247a64c8f633bf0e6d5e5960e869ccc5a"
 
     def decode(self, output: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         if output.ndim != 3:
@@ -106,6 +141,11 @@ class YOLOX(ModelWrapper):
     centered = False
     pixel_scale = 1.0
     weights_name = "yolox.onnx"
+    weights_url = (
+        "https://huggingface.co/opencv/opencv_zoo/resolve/main/"
+        "models/object_detection_yolox/object_detection_yolox_2022nov.onnx"
+    )
+    weights_sha256 = "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063"
 
     def __init__(self, weights: Path, classnames: list[str], confidence: float, nms_iou: float):
         super().__init__(weights, classnames, confidence, nms_iou)

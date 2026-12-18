@@ -6,6 +6,8 @@
 ## Содержание
 
 - [Подготовка](#подготовка)
+  - [Веса моделей](#веса-моделей)
+  - [Набор данных MOV03478](#набор-данных-mov03478)
 - [Запуск](#запуск)
   - [Просмотр детекций](#просмотр-детекций)
   - [Тестовый режим](#тестовый-режим)
@@ -27,14 +29,26 @@ python -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-Сохраните веса в `models` под именами из таблицы. Файл `coco.names` задаёт порядок
-классов. Индекс `car` в нём равен 2 при нумерации с нуля.
+### Веса моделей
+
+В режимах `test` и `validate` программа ищет веса выбранной модели (по умолчанию
+`yolov8`) в папке `models` рядом с `main.py`. Если файла нет, программа скачивает
+только его, проверяет контрольную сумму SHA-256 и сохраняет файл в эту папку.
+Интернет нужен только для первой загрузки каждой модели.
 
 | `--model` | ONNX-файл | Вход `W × H` | Источник |
 |---|---|---|---|
 | `yolov5` | `yolov5n.onnx` | 640 × 640 | [Ultralytics YOLOv5 v7.0](https://github.com/ultralytics/yolov5/releases/download/v7.0/yolov5n.onnx) |
 | `yolov8` | `yolov8n.onnx` | 640 × 480 | [Экспорт Университета Леона](https://huggingface.co/unileon-robotics/YOLO8-ONNX/resolve/main/yolov8n.onnx) |
 | `yolox` | `yolox.onnx` | 640 × 640 | [YOLOX-S из OpenCV Zoo](https://huggingface.co/opencv/opencv_zoo/resolve/main/models/object_detection_yolox/object_detection_yolox_2022nov.onnx) |
+
+Для работы без интернета заранее поместите нужный файл в `models` под именем из таблицы
+или укажите путь к нему через `--weights`. При явном пути автоматическая загрузка отключена.
+Если скачивание прервётся или контрольная сумма не совпадёт, временный файл удалится.
+Для повторной попытки запустите ту же команду.
+
+Файл `coco.names` входит в репозиторий и задаёт порядок классов. Индекс `car` равен 2
+при нумерации с нуля.
 
 ### Набор данных MOV03478
 
@@ -131,7 +145,7 @@ TP, FP, FN, TPR и FDR. Рамки сохраняются, если указан
 | `--input` | Путь к изображению (`test`), папке кадров или видеофайлу | Обязательный путь |
 | `--annotations` | Путь к текстовой разметке | Обязателен в `validate` |
 | `--model` | Модель из таблицы весов | `yolov8` |
-| `--weights` | ONNX-файл с входом и выходом выбранной модели | Файл из `models` |
+| `--weights` | Путь к локальному ONNX-файлу выбранной модели | Файл из `models`, при отсутствии скачивается |
 | `--classes` | По одному имени класса на строку в порядке выхода сети. Список включает `car` | `coco.names` |
 | `--output` | Путь для сохранения кадров с рамками | Сохранение выключено |
 | `--show` | Показывать кадры с детекциями в окне OpenCV в режимах `test` и `validate` | Просмотр выключен |
@@ -244,35 +258,13 @@ OpenCV 5.0.0, Python 3.14.0 и NumPy 2.5.3. После прогрева на п�
 разметкой. Измерение выполнено один раз, с выключенной записью. Получилось 18,1 кадра/с
 для YOLOv5n, 21,0 для YOLOv8n и 6,2 для YOLOX-S.
 
-Выборку можно собрать из исходного набора. Имена кадров сохраняются, а в разметке
-остаются строки с теми же номерами.
-
-```powershell
-$data = 'data/car_detection_dataset'
-$sample = 'data/mov03478-step27'
-New-Item -ItemType Directory -Force -Path "$sample/frames" | Out-Null
-for ($frameId = 0; $frameId -lt 3456; $frameId += 27) {
-    $file = '{0:D6}.jpg' -f $frameId
-    Copy-Item -LiteralPath "$data/imgs_MOV03478/$file" -Destination "$sample/frames"
-}
-Get-Content -LiteralPath "$data/mov03478_bboxes.txt" |
-    Where-Object { [int](($_ -split '\s+', 2)[0]) % 27 -eq 0 } |
-    Set-Content -LiteralPath "$sample/annotations.txt" -Encoding utf8
-
-foreach ($model in 'yolov5', 'yolov8', 'yolox') {
-    foreach ($confidence in '0.10', '0.25', '0.50') {
-        python main.py validate --model $model --input "$sample/frames" --annotations "$sample/annotations.txt" --confidence $confidence
-    }
-}
-```
-
 ## Структура кода
 
 | Файл | Назначение |
 |---|---|
 | `main.py` | `cli_argument_parser` разбирает параметры, а `main` запускает выбранный режим и обрабатывает ошибки. |
 | `image_io.py` | `read_image` и `save_image` читают и записывают изображения. `read_classnames` загружает классы, `Image` строит входной тензор. |
-| `models.py` | `ModelWrapper` загружает модель, задаёт вход и выполняет прямой проход. Классы `YOLOv5`, `YOLOv8` и `YOLOX` декодируют выходы своих сетей. |
+| `models.py` | `ModelWrapper.default_weights` находит или скачивает веса. `ModelWrapper` загружает модель в OpenCV DNN, задаёт вход и выполняет прямой проход. Классы `YOLOv5`, `YOLOv8` и `YOLOX` декодируют выходы своих сетей. |
 | `frames.py` | `FrameReader` и `FrameWriter` выбирают классы для папки (`DirectoryFrameReader`, `DirectoryFrameWriter`) или видео (`VideoFrameReader`, `VideoFrameWriter`). Кадры читаются небольшими пачками и обрабатываются моделью по одному. |
 | `inference.py` | `image_inference_pipeline` и `video_inference_pipeline` запускают детектор на изображении или последовательности. `draw_rectangles` рисует рамки и подписи, `show_frame` показывает результат и обрабатывает нажатия клавиш. |
 | `evaluation.py` | `load_ground_truth` читает разметку, `calculate_frame_stats` сопоставляет рамки по IoU, `evaluate_dataset` суммирует счётчики по кадрам, `calculate_metrics` рассчитывает TPR и FDR. |

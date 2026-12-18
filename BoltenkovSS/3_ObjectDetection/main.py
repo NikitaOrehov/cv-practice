@@ -36,7 +36,7 @@ def cli_argument_parser() -> argparse.Namespace:
     for mode in (test, validate):
         mode.add_argument("--input", type=Path, required=True, help="Image, image directory or video")
         mode.add_argument("--model", choices=MODELS, default="yolov8")
-        mode.add_argument("--weights", type=Path, help="Override the default ONNX weights")
+        mode.add_argument("--weights", type=Path, help="Use a local ONNX file instead of downloading weights")
         mode.add_argument("--classes", type=Path, default=ROOT / "coco.names", help="Class names file")
         mode.add_argument("--output", type=Path, help="Output image, directory, AVI or MP4")
         mode.add_argument("--show", action="store_true", help="Show live detections (Esc or Q to stop)")
@@ -93,9 +93,10 @@ def run(args: argparse.Namespace) -> None:
         raise ValueError(f"Output would overwrite the input: {args.input}")
 
     ground_truth = load_ground_truth(args.annotations) if args.mode == "validate" else None
+    classnames = read_classnames(args.classes)
     model_type = MODELS[args.model]
-    weights = args.weights or ROOT / "models" / model_type.weights_name
-    model = model_type(weights, read_classnames(args.classes), args.confidence, args.nms_iou)
+    weights = args.weights or model_type.default_weights(ROOT / "models")
+    model = model_type(weights, classnames, args.confidence, args.nms_iou)
     logging.info("Loaded %s weights from %s", args.model, weights)
 
     if single_image:
