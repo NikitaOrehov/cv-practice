@@ -1,7 +1,7 @@
 import math
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -23,8 +23,8 @@ class Frame:
 
 
 def natural_order(path: Path) -> list[int | str]:
-    parts = re.split(r"([0-9]+)", path.name.casefold())
-    return [int(part) if index % 2 else part for index, part in enumerate(parts)]
+    parts = re.split(r"(\d+)", path.name.casefold())
+    return [int(part) if part.isdecimal() else part for part in parts]
 
 
 class FrameReader(ABC):
@@ -34,7 +34,7 @@ class FrameReader(ABC):
     def create(path: Path, first_id: int | None = None) -> "FrameReader":
         if path.is_dir():
             return DirectoryFrameReader(path, first_id)
-        return VideoFrameReader(path, first_id if first_id is not None else 0)
+        return VideoFrameReader(path, first_id or 0)
 
     @abstractmethod
     def __iter__(self) -> Iterator[Frame]:
@@ -58,6 +58,8 @@ class FrameReader(ABC):
 
 
 class DirectoryFrameReader(FrameReader):
+    frame_ids: Sequence[int]
+
     def __init__(self, path: Path, first_id: int | None = None):
         self.paths = sorted(
             (file for file in path.iterdir()
@@ -66,17 +68,16 @@ class DirectoryFrameReader(FrameReader):
         )
         if not self.paths:
             raise ValueError(f"No images found in {path}")
-        self.first_id = first_id
-        self.numeric_names = first_id is None and all(
-            re.fullmatch(r"[0-9]+", file.stem) for file in self.paths
-        )
-        if self.numeric_names and len({int(file.stem) for file in self.paths}) != len(self.paths):
-            raise ValueError(f"Duplicate numeric frame IDs in {path}")
+        if first_id is None and all(file.stem.isdecimal() for file in self.paths):
+            self.frame_ids = [int(file.stem) for file in self.paths]
+            if len(set(self.frame_ids)) != len(self.paths):
+                raise ValueError(f"Duplicate numeric frame IDs in {path}")
+        else:
+            start = first_id or 0
+            self.frame_ids = range(start, start + len(self.paths))
 
     def __iter__(self) -> Iterator[Frame]:
-        start = self.first_id if self.first_id is not None else 0
-        for index, file in enumerate(self.paths, start=start):
-            frame_id = int(file.stem) if self.numeric_names else index
+        for frame_id, file in zip(self.frame_ids, self.paths):
             yield Frame(frame_id, read_image(file), file.name)
 
 
@@ -97,12 +98,12 @@ class VideoFrameReader(FrameReader):
         while True:
             has_frame, image = self.capture.read()
             if not has_frame:
-                if self.next_id == self.first_id:
-                    raise ValueError(f"No readable frames in {self.path}")
-                return
+                break
             frame = Frame(self.next_id, image)
             self.next_id += 1
             yield frame
+        if self.next_id == self.first_id:
+            raise ValueError(f"No readable frames in {self.path}")
 
     def release(self) -> None:
         self.capture.release()
@@ -111,12 +112,9 @@ class VideoFrameReader(FrameReader):
 class FrameWriter(ABC):
     @staticmethod
     def create(path: Path, fps: float) -> "FrameWriter":
-        if path.is_dir():
-            return DirectoryFrameWriter(path)
-        extension = path.suffix.lower()
-        codec = VIDEO_CODECS.get(extension)
-        if codec is not None:
-            return VideoFrameWriter(path, fps, codec)
+        extension = "" if path.is_dir() else path.suffix.lower()
+        if extension in VIDEO_CODECS:
+            return VideoFrameWriter(path, fps, VIDEO_CODECS[extension])
         if extension in IMAGE_EXTENSIONS:
             raise ValueError("A sequence requires an output directory or an AVI/MP4 file")
         return DirectoryFrameWriter(path)

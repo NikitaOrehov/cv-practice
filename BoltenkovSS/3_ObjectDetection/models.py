@@ -59,12 +59,9 @@ class ModelWrapper(ABC):
         boxes, class_scores = self.decode(output)
         confidence = class_scores[:, self.car_id]
         is_car = class_scores.argmax(axis=1) == self.car_id
-        keep = is_car & (confidence >= self.confidence)
-        boxes, confidence = boxes[keep], confidence[keep]
         finite = np.isfinite(boxes).all(axis=1) & np.isfinite(confidence)
-        boxes, confidence = boxes[finite], confidence[finite]
-        if not len(boxes):
-            return []
+        keep = is_car & (confidence >= self.confidence) & finite
+        boxes, confidence = boxes[keep], confidence[keep]
 
         centers = boxes[:, :2]
         half_sizes = boxes[:, 2:] / 2
@@ -116,10 +113,10 @@ class YOLOX(ModelWrapper):
         grids = []
         strides = []
         for stride in (8, 16, 32):
-            x, y = np.meshgrid(np.arange(width // stride), np.arange(height // stride))
+            y, x = np.indices((height // stride, width // stride), dtype=np.float32)
             grids.append(np.column_stack((x.ravel(), y.ravel())))
             strides.append(np.full((x.size, 1), stride, dtype=np.float32))
-        self.grid = np.concatenate(grids).astype(np.float32)
+        self.grid = np.concatenate(grids)
         self.strides = np.concatenate(strides)
 
     def decode(self, output: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

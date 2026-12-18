@@ -9,7 +9,9 @@ import cv2
 from evaluation import calculate_metrics, evaluate_dataset, load_ground_truth
 from frames import VIDEO_CODECS, Frame, FrameReader, FrameWriter
 from image_io import IMAGE_EXTENSIONS, read_classnames, save_image
-from inference import draw_rectangles, image_inference_pipeline, video_inference_pipeline
+from inference import (
+    PreviewStopped, draw_rectangles, image_inference_pipeline, show_frame, video_inference_pipeline,
+)
 from models import MODELS, Detection
 
 
@@ -37,6 +39,7 @@ def cli_argument_parser() -> argparse.Namespace:
         mode.add_argument("--weights", type=Path, help="Override the default ONNX weights")
         mode.add_argument("--classes", type=Path, default=ROOT / "coco.names", help="Class names file")
         mode.add_argument("--output", type=Path, help="Output image, directory, AVI or MP4")
+        mode.add_argument("--show", action="store_true", help="Show live detections (Esc or Q to stop)")
         mode.add_argument("--confidence", type=threshold, default=0.25, help="Minimum confidence (default: 0.25)")
         mode.add_argument("--nms-iou", type=threshold, default=0.45, help="NMS IoU threshold (default: 0.45)")
         mode.add_argument("--batch-size", type=int, default=8, help="Frames read at once (default: 8)")
@@ -62,18 +65,15 @@ def image_output_path(source: Path, output: Path) -> Path:
 
 
 def print_detections(frame: Frame, detections: list[Detection]) -> None:
-    print(json.dumps({
-        "frame_id": frame.id,
-        "file": frame.name,
-        "detections": [
-            {
-                "box": [round(coordinate, 2) for coordinate in detection.box],
-                "class": detection.class_name,
-                "confidence": round(detection.confidence, 4),
-            }
-            for detection in detections
-        ],
-    }))
+    objects = [
+        {
+            "box": [round(coordinate, 2) for coordinate in detection.box],
+            "class": detection.class_name,
+            "confidence": round(detection.confidence, 4),
+        }
+        for detection in detections
+    ]
+    print(json.dumps({"frame_id": frame.id, "file": frame.name, "detections": objects}))
 
 
 def run(args: argparse.Namespace) -> None:
@@ -100,23 +100,26 @@ def run(args: argparse.Namespace) -> None:
 
     if single_image:
         frame, detections = image_inference_pipeline(args.input, model, args.first_frame_id or 0)
-        if output is not None:
-            save_image(output, draw_rectangles(frame.image, detections))
         print_detections(frame, detections)
+        if args.show or output is not None:
+            annotated = draw_rectangles(frame.image, detections)
+            if output is not None:
+                save_image(output, annotated)
+            if args.show:
+                show_frame(annotated)
         return
 
     with ExitStack() as stack:
         reader = stack.enter_context(FrameReader.create(args.input, args.first_frame_id))
         writer = stack.enter_context(FrameWriter.create(output, reader.fps)) if output else None
-        predictions = video_inference_pipeline(reader, model, args.batch_size, writer)
+        predictions = video_inference_pipeline(reader, model, args.batch_size, writer, show=args.show)
         if ground_truth is None:
             for frame, detections in predictions:
                 print_detections(frame, detections)
             return
 
-        stats = evaluate_dataset(
-            ((frame.id, detections) for frame, detections in predictions), ground_truth, args.iou,
-        )
+        by_frame = ((frame.id, detections) for frame, detections in predictions)
+        stats = evaluate_dataset(by_frame, ground_truth, args.iou)
     tpr, fdr = calculate_metrics(stats)
     print(f"TP: {stats.tp}  FP: {stats.fp}  FN: {stats.fn}")
     print(f"TPR: {tpr:.4f}  FDR: {fdr:.4f}")
@@ -128,9 +131,14 @@ def main() -> int:
     try:
         cv2.setNumThreads(args.threads)
         run(args)
+    except PreviewStopped:
+        logging.info("Playback stopped by user")
     except (OSError, ValueError, cv2.error) as error:
         logging.error("%s", error)
         return 1
+    finally:
+        if args.show:
+            cv2.destroyAllWindows()
     return 0
 
 

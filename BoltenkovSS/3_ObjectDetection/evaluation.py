@@ -21,9 +21,9 @@ def load_ground_truth(path: Path) -> dict[int, list[Box]]:
             if not fields:
                 continue
             try:
-                frame, label, left, top, right, bottom = fields
+                frame, label, *coordinates = fields
                 frame_id = int(frame)
-                x1, y1, x2, y2 = map(float, (left, top, right, bottom))
+                x1, y1, x2, y2 = map(float, coordinates)
                 box = (x1, y1, x2, y2)
                 if frame_id < 0 or not all(map(math.isfinite, box)) or x1 >= x2 or y1 >= y2:
                     raise ValueError
@@ -49,16 +49,16 @@ def intersection_over_union(first: Box, second: Box) -> float:
 
 def calculate_frame_stats(detections: list[Detection], boxes: list[Box], iou_threshold: float) -> Stats:
     unmatched = list(boxes)
-    true_positives = 0
     for detection in sorted(detections, key=lambda item: item.confidence, reverse=True):
         if not unmatched:
             break
         overlaps = [intersection_over_union(detection.box, box) for box in unmatched]
-        best_index = max(range(len(overlaps)), key=overlaps.__getitem__)
-        if overlaps[best_index] >= iou_threshold:
-            unmatched.pop(best_index)
-            true_positives += 1
-    return Stats(true_positives, len(detections) - true_positives, len(unmatched))
+        best_iou = max(overlaps)
+        if best_iou >= iou_threshold:
+            unmatched.pop(overlaps.index(best_iou))
+
+    matches = len(boxes) - len(unmatched)
+    return Stats(tp=matches, fp=len(detections) - matches, fn=len(unmatched))
 
 
 def evaluate_dataset(
