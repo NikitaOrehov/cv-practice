@@ -509,3 +509,4 @@ python main.py --mode predict --image $IMG --bow saved\sift\bow.pkl --model save
 python main.py --mode test --data Dataset/test --bow saved/vgg16/bow.pkl --model saved/vgg16/model.pkl --classes saved/classes.pkl
 
 
+python main.py --mode predict --image Dataset/test/ExtDataset/01_NizhnyNovgorodKremlin/16-1.jpg --bow saved/dinov2/bow.pkl --model saved/dinov2/model.pkl --classes saved/classes.pkl --plot
