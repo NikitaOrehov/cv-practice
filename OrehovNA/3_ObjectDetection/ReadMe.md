@@ -56,6 +56,7 @@ $$\text{TPR (Recall)} = \frac{\text{TP}}{\text{TP} + \text{FN}}, \qquad \text{FD
 ```bash
 pip install -r requirements.txt
 ```
+py -m pip install -r requirements.txt
 
 ### Примеры запуска
 
